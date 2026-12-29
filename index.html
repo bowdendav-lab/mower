@@ -1,13 +1,95 @@
 <!doctype html>
 <html lang="en">
-  <head>
-    <meta charset="utf-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1">
-    <title>Mower</title>
-  </head>
-  <body>
-    <main>
-      <h1>Mower</h1>
-    </main>
-  </body>
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mower</title>
+<style>TV
+body{margin:0;background:#000;color:#fff;font-family:system-ui,sans-serif;text-align:center}
+canvas{width:100%;max-height:65vh;object-fit:contain}
+#dir{font-size:96px;font-weight:800;line-height:1.1}
+button{font-size:22px;padding:14px 28px;margin:8px}
+</style>
+</head>
+<body>
+<canvas id="view" width="160" height="120"></canvas>
+<div id="dir">-</div>
+<div id="info">Tap Start and allow the camera.</div>
+<button id="start">Start camera</button>
+<video id="video" playsinline muted style="display:none"></video>
+<script>
+const video = document.getElementById('video');
+const view = document.getElementById('view');
+const ctx = view.getContext('2d', { willReadFrequently: true });
+const dir = document.getElementById('dir');
+const info = document.getElementById('info');
+let history = [], timer;
+
+document.getElementById('start').onclick = async () => {
+  try {
+    video.srcObject = await navigator.mediaDevices.getUserMedia(
+      { video: { facingMode: 'environment' }, audio: false });
+    await video.play();
+    clearInterval(timer);
+    timer = setInterval(step, 125);   // 8 frames per second
+  } catch (e) {
+    info.textContent = 'Camera did not start: ' + e.message;
+  }
+};
+
+function step() {
+  if (!video.videoWidth) return;
+  const W = 160, H = Math.round(W * video.videoHeight / video.videoWidth);
+  if (view.height !== H) view.height = H;
+  ctx.drawImage(video, 0, 0, W, H);
+  const d = ctx.getImageData(0, 0, W, H).data;
+  const top = Math.floor(H / 2);      // use only the lower half
+
+  // Per column: brightness, greenness, texture
+  const cols = [[], [], []];
+  for (let x = 0; x < W; x++) {
+    let b = 0, g = 0, t = 0;
+    for (let y = top; y < H; y++) {
+      const i = (y * W + x) * 4;
+      const lum = (d[i] + d[i+1] + d[i+2]) / 3;
+      b += lum;
+      g += 2 * d[i+1] - d[i] - d[i+2];
+      if (x < W - 1) t += Math.abs(lum - (d[i+4] + d[i+5] + d[i+6]) / 3);
+    }
+    const n = H - top;
+    cols[0].push(b / n); cols[1].push(g / n); cols[2].push(t / n);
+  }
+
+  // Find the split where the left and right sides differ most
+  let best = 0, bestX = W / 2;
+  const mean = a => a.reduce((s, v) => s + v, 0) / a.length;
+  for (const c of cols) {
+    const m = mean(c);
+    const sd = Math.sqrt(mean(c.map(v => (v - m) ** 2)));
+    if (sd < 2) continue;             // too little difference to trust
+    for (let x = 24; x < W - 24; x++) {
+      const diff = Math.abs(mean(c.slice(0, x)) - mean(c.slice(x)));
+      const score = diff / sd * Math.sqrt(x * (W - x)) / (W / 2);
+      if (score > best) { best = score; bestX = x; }
+    }
+  }
+
+  // Median of the last second or so
+  history.push(best > 1.3 ? bestX : null);
+  if (history.length > 9) history.shift();
+  const good = history.filter(v => v !== null).sort((a, b) => a - b);
+  if (good.length < 5) {
+    dir.textContent = '?';
+    info.textContent = 'No clear line';
+    return;
+  }
+  const x = good[Math.floor(good.length / 2)];
+  const off = (x - W / 2) / (W / 2);  // -1 is far left, +1 is far right
+  dir.textContent = off < -0.15 ? 'L' : off > 0.15 ? 'R' : 'S';
+  info.textContent = 'Line offset ' + Math.round(off * 100) + '%';
+  ctx.fillStyle = 'red';
+  ctx.fillRect(x, top, 2, H - top);
+}
+</script>
+</body>
 </html>
